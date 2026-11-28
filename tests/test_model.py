@@ -559,22 +559,38 @@ def test_payment_links_to_matching_finished_shop(model, events):  # BR-PAY-01, B
     assert events[-1][0] == m.EVENT_PAYMENT_LINKED and events[-1][1]["groceries"] == 212.4
 
 
-def test_payment_must_match_store_and_time(model):  # BR-PAY-01
+def test_payment_must_be_groceries_in_the_shop_window(model):  # BR-PAY-01
     record = _finished_shop(model)
     end = m.parse_ts(record["finished"])
-    assert model.match_payment(_pay(end, merchant="Coles", raw="COLES 0820 QUEA")) is None
+    assert model.match_payment(_pay(end, merchant="BWS", category="booze")) is None
     assert model.match_payment(_pay(end + m.timedelta(hours=2))) is None
     assert model.match_payment(_pay(end - m.timedelta(hours=2))) is None
     assert model.match_payment(_pay(end, amount=25.0)) is None  # refunds aren't payments
-    assert model.match_payment({"id": "x", "amount": -5}) is None  # no time
+    assert model.match_payment({"id": "x", "amount": -5, "category": "groceries"}) is None  # no time
     assert record["paid"] is None
 
 
-def test_storeless_shop_matches_groceries_only(model):  # BR-PAY-01
-    record = _finished_shop(model, store=None)
+def test_store_comes_from_payments_including_a_top_up(model):  # BR-PAY-01, BR-PAY-02
+    record = _finished_shop(model, store="Coles")
     end = m.parse_ts(record["finished"])
-    assert model.match_payment(_pay(end, category="restaurants-and-cafes")) is None
-    assert model.match_payment(_pay(end, pid="t2")) is record
+    aldi = _pay(end - m.timedelta(minutes=1), -178.99, "ALDI", "ALDI STORES QUEANBE", pid="aldi")
+    coles = _pay(end + m.timedelta(minutes=40), -32.5, "Coles", "COLES 0820 QUEA", pid="coles")
+    assert model.match_payment(aldi) is record
+    assert record["store"] == "ALDI" and record["planned_store"] == "Coles"
+    assert model.match_payment(coles) is record  # topped up at Coles after Aldi
+    assert record["store"] == "ALDI + Coles" and record["paid"] == 211.49
+    model.unlink_payment(record["id"], "aldi")
+    model.unlink_payment(record["id"], "coles")
+    assert record["store"] == "Coles" and record["paid"] is None
+
+
+def test_shop_left_open_doesnt_collect_the_next_day(model):  # BR-PAY-01
+    model.new_shop()
+    model.add_item("Milk")
+    model.start_shopping()
+    start = m.parse_ts(model.shop["started"])
+    assert model.match_payment(_pay(start + m.timedelta(hours=5), pid="late")) is None
+    assert model.match_payment(_pay(start + m.timedelta(hours=1), pid="ok")) is model.shop
 
 
 def test_payment_while_shopping_carries_to_summary(model):  # BR-PAY-02
