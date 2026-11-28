@@ -49,6 +49,7 @@ const [base, token, out, cardJs] = process.argv.slice(2);
 
   await expect(/No shop open/, "no shop");
   await expect(/Last shop/, "last summary shows");
+  await expect(/Paid \$64\.50/, "linked payment on the last shop");
   await shot("1-no-shop");
 
   await click("[data-action=new-shop]");

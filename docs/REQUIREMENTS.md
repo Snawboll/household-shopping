@@ -1,6 +1,6 @@
 # Household Shopping: Requirements & Business Rules
 
-**Status:** v1.4, agreed (v1.1 images and receipt import; v1.2 quantities; v1.3 discard mid-shop, tap-to-menu, history tab; v1.4 quick shops and assignment; v1.5 cash out). Changes from here on are made by editing this file, with a note in the commit.
+**Status:** v1.4, agreed (v1.1 images and receipt import; v1.2 quantities; v1.3 discard mid-shop, tap-to-menu, history tab; v1.4 quick shops and assignment; v1.5 cash out; v1.6 payments from Up Finance). Changes from here on are made by editing this file, with a note in the commit.
 
 `MUST`, `SHOULD` and `MAY` are used as in RFC 2119. Rule IDs are referred to in tests and commits.
 
@@ -27,7 +27,7 @@ The household treats its groceries as **stock**. **Every shop has its own list.*
 5. Adding items by voice through Assist keeps working.
 
 ### 1.3 Non-goals (v1)
-**Tracking stock levels or usage.** Stock is a catalogue of things the household keeps. Whether an item is needed is decided only when building a new shop, and the household never records when something is used. *(Owner decision.)* Also out of scope: prices, supermarket APIs, recipes and barcodes.
+**Tracking stock levels or usage.** Stock is a catalogue of things the household keeps. Whether an item is needed is decided only when building a new shop, and the household never records when something is used. *(Owner decision.)* Also out of scope: item prices, supermarket APIs, recipes and barcodes. *(v1.6: a shop's total payment can be linked from the household's bank data, see §6a; individual item prices are still out of scope.)*
 
 ---
 
@@ -183,6 +183,18 @@ The integration itself doesn't read receipts. Reading a receipt is done by an AI
 | BR-HIST-04 | The card has a **History** tab: finished shops, newest first, 20 at a time, each showing its date, store and counts. Tapping one shows what was missing, not got and got, with quantities. |
 | BR-HIST-05 | **Shop again:** a past shop can start a new shop with the same items and quantities, using current catalogue names. This is only possible when no shop is open. |
 
+## 6a. Payments (from Up Finance)
+
+*(Owner request, v1.6: link shops to the card payments that paid for them. The household's Up Finance add-on fires an `up_finance_transaction` event for each new or changed bank transaction.)*
+
+| ID | Rule |
+|---|---|
+| BR-PAY-01 | The integration listens for `up_finance_transaction` events. A payment (money out) is linked **automatically** to a shop when the shop's **store matches** (the first word of the store name, e.g. "Woolworths", appears in the payment's merchant or raw bank text; a shop with no store matches payments categorised as groceries) and its **time fits**: from 15 minutes before the shop started until 60 minutes after it finished, or any time after it started while it's still being shopped. If several shops fit, the one finished (or started) closest to the payment wins. Only the 20 most recent finished shops and the open shops are considered. Anything that doesn't fit is ignored. |
+| BR-PAY-02 | A shop can have several payments. A payment already linked is **updated, not added again**, when its event comes back (pending → settled, or a changed amount). Payments linked while shopping stay with the shop when it finishes. |
+| BR-PAY-03 | A finished shop records `payments`, `paid` (their total) and `groceries` (`paid` minus the cash out, if the cash was got), or `null` for both when nothing is linked. The summary and history show "💳 Paid $412.40 · groceries $212.40 + cash $200". The shop sensor shows `last_shop_paid` and `last_shop_groceries`. Linking fires `household_shopping_payment_linked`. |
+| BR-PAY-04 | `link_payment(shop_id, amount, transaction_id?, merchant?)` links a payment by hand (e.g. an online order paid days earlier), and `unlink_payment(shop_id, transaction_id)` takes a wrong link off. The same payment can't be linked to two shops. |
+| BR-PAY-05 | No network calls are added (NFR-01): payments arrive as Home Assistant events. If Up Finance isn't installed, nothing changes. |
+
 ---
 
 ## 7. Interfaces
@@ -212,7 +224,7 @@ Catalogue: `add_stock_item(name, location?, aisle?, note?, icon?)`, `add_occasio
 With these services an AI assistant connected to HA (for example Claude through the HA MCP server) can build the stock list and create shops. Invalid calls, such as finishing with no shop open or naming an unknown item, raise a `ServiceValidationError` with a clear message.
 
 ### 7.5 Events
-`household_shopping_shop_finished`, `household_shopping_item_missing`, `household_shopping_shop_assigned`.
+`household_shopping_shop_finished`, `household_shopping_item_missing`, `household_shopping_shop_assigned`, `household_shopping_payment_linked`. Listens for `up_finance_transaction` (§6a).
 
 ---
 

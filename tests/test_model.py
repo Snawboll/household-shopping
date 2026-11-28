@@ -527,3 +527,95 @@ def test_shop_without_cash_out_records_none(model):  # BR-CASH-04
     model.add_item("Milk")
     model.start_shopping()
     assert model.finish_shop()["cash_out"] is None
+
+
+# ---------------------------------------------------------------- payments
+
+
+def _pay(when, amount=-412.4, merchant="Woolworths", raw="WOOLWORTHS 11181, WODEN", pid="t1", **kw):
+    return {"id": pid, "created_at": when.isoformat(), "amount": amount, "merchant": merchant,
+            "raw_text": raw, "status": "SETTLED", "category": "groceries", **kw}
+
+
+def _finished_shop(model, store="Woolworths Woden", cash=None):
+    model.new_shop(store)
+    model.add_item("Milk")
+    if cash:
+        model.add_cash_out(cash)
+        model.set_item_state("Cash out", m.GOT)
+    model.start_shopping()
+    model.set_item_state("Milk", m.GOT)
+    return model.finish_shop()
+
+
+def test_payment_links_to_matching_finished_shop(model, events):  # BR-PAY-01, BR-PAY-03
+    record = _finished_shop(model, cash=200)
+    assert record["paid"] is None and record["groceries"] is None
+    finished = m.parse_ts(record["finished"])
+    linked = model.match_payment(_pay(finished + m.timedelta(minutes=4)))
+    assert linked is record
+    assert record["paid"] == 412.4 and record["groceries"] == 212.4
+    assert record["payments"][0]["merchant"] == "Woolworths" and not record["payments"][0]["manual"]
+    assert events[-1][0] == m.EVENT_PAYMENT_LINKED and events[-1][1]["groceries"] == 212.4
+
+
+def test_payment_must_match_store_and_time(model):  # BR-PAY-01
+    record = _finished_shop(model)
+    end = m.parse_ts(record["finished"])
+    assert model.match_payment(_pay(end, merchant="Coles", raw="COLES 0820 QUEA")) is None
+    assert model.match_payment(_pay(end + m.timedelta(hours=2))) is None
+    assert model.match_payment(_pay(end - m.timedelta(hours=2))) is None
+    assert model.match_payment(_pay(end, amount=25.0)) is None  # refunds aren't payments
+    assert model.match_payment({"id": "x", "amount": -5}) is None  # no time
+    assert record["paid"] is None
+
+
+def test_storeless_shop_matches_groceries_only(model):  # BR-PAY-01
+    record = _finished_shop(model, store=None)
+    end = m.parse_ts(record["finished"])
+    assert model.match_payment(_pay(end, category="restaurants-and-cafes")) is None
+    assert model.match_payment(_pay(end, pid="t2")) is record
+
+
+def test_payment_while_shopping_carries_to_summary(model):  # BR-PAY-02
+    model.new_shop("Coles Queanbeyan")
+    model.add_item("Milk")
+    model.start_shopping()
+    start = m.parse_ts(model.shop["started"])
+    assert model.match_payment(_pay(start + m.timedelta(minutes=30), -88.5, "Coles", "COLES 0820 QUEA")) is model.shop
+    model.match_payment(_pay(start + m.timedelta(minutes=31), -11.5, "Coles", "COLES 0820 QUEA", pid="t2"))
+    record = model.finish_shop()
+    assert record["paid"] == 100.0 and len(record["payments"]) == 2
+
+
+def test_settled_payment_updates_not_duplicates(model):  # BR-PAY-02
+    record = _finished_shop(model)
+    end = m.parse_ts(record["finished"])
+    model.match_payment(_pay(end, -100.0, status="HELD"))
+    model.match_payment(_pay(end, -104.25))
+    assert len(record["payments"]) == 1
+    assert record["paid"] == 104.25 and record["payments"][0]["status"] == "SETTLED"
+
+
+def test_closest_shop_wins(model):  # BR-PAY-01
+    first = _finished_shop(model)
+    second = _finished_shop(model)
+    end = m.parse_ts(second["finished"])
+    assert model.match_payment(_pay(end + m.timedelta(minutes=1))) is second
+    assert first["paid"] is None
+
+
+def test_manual_link_and_unlink(model):  # BR-PAY-04
+    record = _finished_shop(model, store="Coles Online")
+    entry = model.link_payment(record["id"], 150.0, merchant="Coles Online")
+    assert entry["manual"] and record["paid"] == 150.0
+    with pytest.raises(m.ShoppingError):
+        model.link_payment(record["id"], 10, transaction_id=entry["id"])
+    with pytest.raises(m.ShoppingError):
+        model.link_payment(record["id"], 0)
+    with pytest.raises(m.ShoppingError):
+        model.link_payment("nope", 10)
+    model.unlink_payment(record["id"], entry["id"])
+    assert record["paid"] is None
+    with pytest.raises(m.ShoppingError):
+        model.unlink_payment(record["id"], entry["id"])

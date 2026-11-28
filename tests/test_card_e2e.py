@@ -75,6 +75,15 @@ async def test_card_end_to_end(socket_enabled, hass, entry, aiohttp_client, hass
         ("finish_shop", {}),
     ):
         await hass.services.async_call(DOMAIN, svc, {"entity_id": "todo.shopping", **data}, blocking=True)
+    # BR-PAY-01/03: a card payment from Up Finance links to that shop.
+    from homeassistant.util import dt as dt_util
+
+    hass.bus.async_fire(
+        "up_finance_transaction",
+        {"id": "seed-pay", "amount": -64.5, "created_at": dt_util.utcnow().isoformat(),
+         "merchant": "Woolworths", "category": "groceries", "status": "SETTLED"},
+    )
+    await hass.async_block_till_done()
 
     hass.states.async_set("person.kelsie", "home", {"friendly_name": "Kelsie", "device_trackers": []})
     hass.states.async_set("person.elijah", "home", {"friendly_name": "Elijah", "device_trackers": []})
