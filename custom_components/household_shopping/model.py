@@ -55,7 +55,9 @@ DEFAULT_CASH = 100
 PAYMENT_EVENT = "up_finance_transaction"
 EVENT_PAYMENT_LINKED = "payment_linked"
 PAY_BEFORE = timedelta(minutes=15)  # paying just before "start shopping" was tapped
-PAY_AFTER = timedelta(minutes=60)   # tapping "finish" before paying, or late
+PAY_AFTER = timedelta(minutes=60)   # tapping "finish" before paying, or a quick top-up shop
+PAY_SPAN = timedelta(hours=4)       # a shop left open doesn't collect the next day's groceries
+GROCERIES = "groceries"             # Up's category for supermarkets
 PAY_SEARCH = 20                     # how many recent shops a payment can link to
 
 IMAGE_SOURCES = ("own", "openfoodfacts", "other")
@@ -142,15 +144,6 @@ def parse_ts(value: Any) -> datetime | None:
     except ValueError:
         return None
     return ts if ts.tzinfo else None
-
-
-def store_key(store: str | None) -> str | None:
-    """The word a bank statement will show for a store: "Woolworths Woden" -> "woolworths"."""
-    for word in norm(store).split():
-        word = "".join(ch for ch in word if ch.isalnum())
-        if len(word) >= 3:
-            return word
-    return None
 
 
 def normalise(data: dict[str, Any]) -> dict[str, Any]:
@@ -615,6 +608,7 @@ class ShoppingModel:
             and {"amount": cash["amount"], "state": cash["state"], "note": cash.get("note", "")},
             # BR-PAY-02: payments linked while shopping stay with the shop.
             "payments": list(shop.get("payments", [])),
+            "planned_store": shop.get("planned_store", shop["store"]),
         }
         self._totals(record)
         history = self.data["history"]
@@ -638,6 +632,20 @@ class ShoppingModel:
         record["paid"] = paid
         record["groceries"] = round(paid - cash_got, 2)
 
+    def _store_from_payments(self, target: dict[str, Any]) -> None:
+        """BR-PAY-02: the store is where the money went, e.g. "ALDI + Coles".
+
+        What was typed is kept as planned_store, and comes back if every
+        payment is unlinked."""
+        merchants: list[str] = []
+        for p in target.get("payments", []):
+            name = clean(p.get("merchant"))
+            if name and norm(name) not in {norm(m) for m in merchants}:
+                merchants.append(name)
+        if "planned_store" not in target:
+            target["planned_store"] = target.get("store")
+        target["store"] = " + ".join(merchants) if merchants else target.get("planned_store")
+
     def _payment_targets(self) -> list[dict[str, Any]]:
         return self.open_shops + self.data["history"][-PAY_SEARCH:]
 
@@ -651,6 +659,7 @@ class ShoppingModel:
             "manual": manual,
         }
         target.setdefault("payments", []).append(entry)
+        self._store_from_payments(target)
         if "finished" in target:
             self._totals(target)
         self._fire(
@@ -679,23 +688,18 @@ class ShoppingModel:
                     if "finished" in target:
                         self._totals(target)
                     return target
-        text = norm(f"{event.get('merchant') or ''} {event.get('raw_text') or ''}")
+        if event.get("category") != GROCERIES:
+            return None
         best: tuple[float, dict[str, Any]] | None = None
         for target in self._payment_targets():
-            key = store_key(target.get("store"))
-            if key:
-                if key not in text:
-                    continue
-            elif event.get("category") != "groceries":
-                continue
             start = parse_ts(target.get("started") or target.get("created"))
-            if start is None or at < start - PAY_BEFORE:
+            if start is None or at < start - PAY_BEFORE or at > start + PAY_SPAN:
                 continue
             if "finished" in target:
                 end = parse_ts(target["finished"])
                 if end is None or at > end + PAY_AFTER:
                     continue
-                distance = abs((at - end).total_seconds())
+                distance = abs((at - min(end, start + PAY_SPAN)).total_seconds())
             elif target.get("state") == SHOPPING:
                 distance = abs((at - start).total_seconds())
             else:
@@ -747,6 +751,7 @@ class ShoppingModel:
         target["payments"] = [p for p in target.get("payments", []) if p["id"] != payment_id]
         if len(target["payments"]) == before:
             raise ShoppingError("That payment isn't linked to this shop")
+        self._store_from_payments(target)
         if "finished" in target:
             self._totals(target)
 
