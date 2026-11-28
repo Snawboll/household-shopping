@@ -11,7 +11,9 @@
  */
 
 const DOMAIN = "household_shopping";
-const VERSION = "0.7.0";
+const VERSION = "0.8.0";
+/** "$212.40" (BR-PAY-03). */
+const money = (v) => `$${Number(v).toLocaleString("en-AU", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const LONG_PRESS_MS = 450;
 // Actions that work on one open shop: the card sends the one being viewed (BR-QUICK-04).
 const SHOP_SCOPED = new Set(["add_cash_out", 
@@ -451,6 +453,7 @@ class HouseholdShoppingCard extends HTMLElement {
       list.length ? `<div class="pills">${list.map((i) => `<span class="pill ${cls}">${esc(i.name)}${(i.qty || 1) > 1 ? ` ×${i.qty}` : ""}</span>`).join("")}</div>` : "<div class='meta'>None</div>";
     return `<div class="panel">
       ${title ? `<h3>${esc(title)} · ${esc(fmtDate(s.finished))}${s.store ? ` · ${esc(s.store)}` : ""}</h3>` : ""}
+      ${s.paid != null ? `<div class="meta" style="margin-top:6px">💳 Paid ${money(s.paid)}${s.cash_out?.state === "got" ? ` · groceries ${money(s.groceries)} + cash ${money(s.cash_out.amount)}` : ""}${(s.payments || []).length > 1 ? ` · ${s.payments.length} payments` : ""}</div>` : ""}
       ${s.cash_out ? `<div class="meta" style="margin-top:6px">💵 Cash out $${s.cash_out.amount} · ${s.cash_out.state === "got" ? "✓ got" : s.cash_out.state === "missing" ? "✗ not available" : "not got"}${s.cash_out.note ? ` · ${esc(s.cash_out.note)}` : ""}</div>` : ""}
       <div style="font-weight:600;margin:8px 0 6px">❌ Missing (${s.missing.length})</div>${pills(s.missing, "miss")}
       ${s.not_got.length ? `<div style="font-weight:600;margin:12px 0 6px">⏭ Not got (${s.not_got.length})</div>${pills(s.not_got)}` : ""}

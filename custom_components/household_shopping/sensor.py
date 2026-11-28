@@ -55,6 +55,9 @@ class ShopSensor(ShoppingEntity, SensorEntity):
             "cash_out": next((i["amount"] for i in items if i.get("type") == "cash"), None),
             "last_shop_finished": last and last["finished"],
             "last_shop_missing": last and [i["name"] for i in last["missing"]],
+            # BR-PAY-03: what the last shop cost, and the groceries part (without cash out).
+            "last_shop_paid": last and last.get("paid"),
+            "last_shop_groceries": last and last.get("groceries"),
             # BR-QUICK-05: open quick shops, e.g. for "remind me when I'm near Aldi".
             "quick_shops": [
                 {

@@ -334,3 +334,36 @@ async def test_cash_out_through_services_and_todo(hass, entry):  # BR-CASH-01/04
     await call(hass, "set_item_state", item="Cash out", state="got")
     summary = await call(hass, "finish_shop", response=True)
     assert summary[TODO]["cash_out"] == {"amount": 250, "state": "got", "note": "cleaner"}
+
+
+async def test_payment_event_links_to_shop(hass, entry):  # BR-PAY-01/03/05
+    from datetime import timedelta
+
+    from homeassistant.util import dt as dt_util
+
+    linked = async_capture_events(hass, "household_shopping_payment_linked")
+    await call(hass, "new_shop", store="Woolworths Woden", items=["Milk"])
+    await call(hass, "add_cash_out", amount=200)
+    await call(hass, "start_shopping")
+    await call(hass, "set_item_state", item="Milk", state="got")
+    await call(hass, "set_item_state", item="Cash out", state="got")
+    await call(hass, "finish_shop")
+    paid_at = (dt_util.utcnow() + timedelta(minutes=3)).isoformat()
+    # Money in, or another store, is ignored.
+    hass.bus.async_fire("up_finance_transaction", {"id": "x", "amount": 5.0, "created_at": paid_at, "merchant": "Woolworths"})
+    hass.bus.async_fire("up_finance_transaction", {"id": "y", "amount": -5.0, "created_at": paid_at, "merchant": "Aldi"})
+    hass.bus.async_fire(
+        "up_finance_transaction",
+        {"id": "t1", "amount": -412.4, "created_at": paid_at, "merchant": "Woolworths",
+         "raw_text": "WOOLWORTHS 11181, WODEN", "status": "HELD", "category": "groceries"},
+    )
+    await hass.async_block_till_done()
+    attrs = hass.states.get(SENSOR).attributes
+    assert attrs["last_shop_paid"] == 412.4 and attrs["last_shop_groceries"] == 212.4
+    assert len(linked) == 1
+    history = await call(hass, "get_history", response=True)
+    shop = history[TODO]["shops"][0]
+    assert [p["id"] for p in shop["payments"]] == ["t1"]
+    await call(hass, "unlink_payment", shop_id=shop["id"], transaction_id="t1")
+    await call(hass, "link_payment", shop_id=shop["id"], amount=400, merchant="Woolworths")
+    assert hass.states.get(SENSOR).attributes["last_shop_paid"] == 400.0

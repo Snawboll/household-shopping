@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from copy import deepcopy
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 import uuid
 
@@ -50,6 +50,13 @@ CHECKOUT_ID = "checkout"
 CHECKOUT_NAME = "Checkout"
 MAX_CASH = 1000
 DEFAULT_CASH = 100
+
+# §6a payments: card payments from the Up Finance add-on, linked to shops.
+PAYMENT_EVENT = "up_finance_transaction"
+EVENT_PAYMENT_LINKED = "payment_linked"
+PAY_BEFORE = timedelta(minutes=15)  # paying just before "start shopping" was tapped
+PAY_AFTER = timedelta(minutes=60)   # tapping "finish" before paying, or late
+PAY_SEARCH = 20                     # how many recent shops a payment can link to
 
 IMAGE_SOURCES = ("own", "openfoodfacts", "other")
 
@@ -124,6 +131,26 @@ def check_amount(amount: Any) -> int:
 
 def is_cash(item: dict[str, Any]) -> bool:
     return item.get("type") == CASH
+
+
+def parse_ts(value: Any) -> datetime | None:
+    """An ISO timestamp with a UTC offset, or None."""
+    if not value or not isinstance(value, str):
+        return None
+    try:
+        ts = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return ts if ts.tzinfo else None
+
+
+def store_key(store: str | None) -> str | None:
+    """The word a bank statement will show for a store: "Woolworths Woden" -> "woolworths"."""
+    for word in norm(store).split():
+        word = "".join(ch for ch in word if ch.isalnum())
+        if len(word) >= 3:
+            return word
+    return None
 
 
 def normalise(data: dict[str, Any]) -> dict[str, Any]:
@@ -586,13 +613,142 @@ class ShoppingModel:
             # BR-CASH-04: what cash was asked for, and whether it was got.
             "cash_out": cash
             and {"amount": cash["amount"], "state": cash["state"], "note": cash.get("note", "")},
+            # BR-PAY-02: payments linked while shopping stay with the shop.
+            "payments": list(shop.get("payments", [])),
         }
+        self._totals(record)
         history = self.data["history"]
         history.append(record)
         del history[:-MAX_HISTORY]  # BR-HIST-01
         self._close(shop)
         self._fire(EVENT_SHOP_FINISHED, record)
         return record
+
+    # -------------------------------------------------------------- payments
+
+    def _totals(self, record: dict[str, Any]) -> None:
+        """BR-PAY-03: what was paid, and how much of it was groceries (not cash out)."""
+        payments = record.get("payments") or []
+        if not payments:
+            record["paid"] = record["groceries"] = None
+            return
+        paid = round(sum(p["amount"] for p in payments), 2)
+        cash = record.get("cash_out") or {}
+        cash_got = cash.get("amount", 0) if cash.get("state") == GOT else 0
+        record["paid"] = paid
+        record["groceries"] = round(paid - cash_got, 2)
+
+    def _payment_targets(self) -> list[dict[str, Any]]:
+        return self.open_shops + self.data["history"][-PAY_SEARCH:]
+
+    def _linked(self, target: dict[str, Any], payment: dict[str, Any], *, manual: bool) -> dict[str, Any]:
+        entry = {
+            "id": payment["id"],
+            "amount": payment["amount"],
+            "at": payment.get("at"),
+            "merchant": payment.get("merchant") or "",
+            "status": payment.get("status"),
+            "manual": manual,
+        }
+        target.setdefault("payments", []).append(entry)
+        if "finished" in target:
+            self._totals(target)
+        self._fire(
+            EVENT_PAYMENT_LINKED,
+            {"shop_id": target["id"], "store": target.get("store"), "payment": entry,
+             "paid": target.get("paid"), "groceries": target.get("groceries")},
+        )
+        return entry
+
+    def match_payment(self, event: dict[str, Any]) -> dict[str, Any] | None:
+        """BR-PAY-01/02: link an Up Finance card payment to the shop it paid for.
+
+        Returns the shop (or history record) it was linked to, or None.
+        """
+        amount = event.get("amount")
+        at = parse_ts(event.get("created_at"))
+        pid = event.get("id")
+        if not pid or at is None or not isinstance(amount, (int, float)) or amount >= 0:
+            return None
+        # A payment seen before (e.g. pending -> settled): update it where it is.
+        for target in self._payment_targets():
+            for entry in target.get("payments", []):
+                if entry["id"] == pid:
+                    entry["amount"] = round(-amount, 2)
+                    entry["status"] = event.get("status")
+                    if "finished" in target:
+                        self._totals(target)
+                    return target
+        text = norm(f"{event.get('merchant') or ''} {event.get('raw_text') or ''}")
+        best: tuple[float, dict[str, Any]] | None = None
+        for target in self._payment_targets():
+            key = store_key(target.get("store"))
+            if key:
+                if key not in text:
+                    continue
+            elif event.get("category") != "groceries":
+                continue
+            start = parse_ts(target.get("started") or target.get("created"))
+            if start is None or at < start - PAY_BEFORE:
+                continue
+            if "finished" in target:
+                end = parse_ts(target["finished"])
+                if end is None or at > end + PAY_AFTER:
+                    continue
+                distance = abs((at - end).total_seconds())
+            elif target.get("state") == SHOPPING:
+                distance = abs((at - start).total_seconds())
+            else:
+                continue
+            if best is None or distance < best[0]:
+                best = (distance, target)
+        if best is None:
+            return None
+        target = best[1]
+        self._linked(
+            target,
+            {"id": pid, "amount": round(-amount, 2), "at": event.get("created_at"),
+             "merchant": event.get("merchant"), "status": event.get("status")},
+            manual=False,
+        )
+        return target
+
+    def _find_shop_or_record(self, shop_id: str) -> dict[str, Any]:
+        for target in self.open_shops + self.data["history"]:
+            if target["id"] == shop_id:
+                return target
+        raise ShoppingError("That shop isn't open or in the history")
+
+    def link_payment(
+        self,
+        shop_id: str,
+        amount: float,
+        *,
+        transaction_id: str | None = None,
+        merchant: str | None = None,
+    ) -> dict[str, Any]:
+        """BR-PAY-04: link a payment by hand, e.g. an online order paid days before."""
+        if not isinstance(amount, (int, float)) or isinstance(amount, bool) or amount <= 0:
+            raise ShoppingError("A payment needs an amount above $0")
+        target = self._find_shop_or_record(shop_id)
+        pid = transaction_id or f"manual-{_new_id()}"
+        if any(p["id"] == pid for t in self._payment_targets() for p in t.get("payments", [])):
+            raise ShoppingError("That payment is already linked to a shop")
+        return self._linked(
+            target,
+            {"id": pid, "amount": round(float(amount), 2), "at": self._ts(), "merchant": clean(merchant)},
+            manual=True,
+        )
+
+    def unlink_payment(self, shop_id: str, payment_id: str) -> None:
+        """BR-PAY-04: take a wrongly linked payment off a shop."""
+        target = self._find_shop_or_record(shop_id)
+        before = len(target.get("payments", []))
+        target["payments"] = [p for p in target.get("payments", []) if p["id"] != payment_id]
+        if len(target["payments"]) == before:
+            raise ShoppingError("That payment isn't linked to this shop")
+        if "finished" in target:
+            self._totals(target)
 
     # ------------------------------------------------------------ shop items
 

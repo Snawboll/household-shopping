@@ -241,6 +241,26 @@ SERVICES: dict[str, tuple[dict, Handler | Callable[..., Awaitable[Any]], Support
         ),
         SupportsResponse.NONE,
     ),
+    "link_payment": (
+        {
+            vol.Required("shop_id"): cv.string,
+            vol.Required("amount"): vol.All(vol.Coerce(float), vol.Range(min=0.01, max=100000)),
+            vol.Optional("transaction_id"): cv.string,
+            vol.Optional("merchant"): cv.string,
+        },
+        _sync(
+            lambda m, d: m.link_payment(
+                d["shop_id"], d["amount"], transaction_id=d.get("transaction_id"), merchant=d.get("merchant")
+            )
+            and None
+        ),
+        SupportsResponse.NONE,
+    ),
+    "unlink_payment": (
+        {vol.Required("shop_id"): cv.string, vol.Required("transaction_id"): cv.string},
+        _sync(lambda m, d: m.unlink_payment(d["shop_id"], d["transaction_id"])),
+        SupportsResponse.NONE,
+    ),
     "update_item": (
         {
             vol.Required("item"): cv.string,

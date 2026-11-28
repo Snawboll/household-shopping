@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
-from homeassistant.core import HomeAssistant
+from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.typing import ConfigType
 
@@ -12,6 +12,7 @@ from .const import DOMAIN
 from .frontend import async_remove_card_resource, async_setup_frontend
 from .images import async_remove_entry_images, async_setup_images
 from .manager import ShoppingManager
+from .model import PAYMENT_EVENT
 from .services import async_setup_services
 from .websocket import async_setup_websocket
 
@@ -34,6 +35,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: ShoppingConfigEntry) -> 
     manager = ShoppingManager(hass, entry)
     await manager.async_load()
     entry.runtime_data = manager
+
+    @callback
+    def _payment(event: Event) -> None:
+        """BR-PAY-01: card payments announced by the Up Finance add-on."""
+        amount = event.data.get("amount")
+        if isinstance(amount, (int, float)) and amount < 0:
+            manager.run(lambda model: model.match_payment(event.data))
+
+    entry.async_on_unload(hass.bus.async_listen(PAYMENT_EVENT, _payment))
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     return True
 

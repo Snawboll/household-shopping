@@ -203,6 +203,42 @@
         }
       }
     },
+    "link_payment": {
+      "name": "Link payment",
+      "description": "Link a card payment to a shop by hand, e.g. an online order. Payments from the Up Finance add-on link themselves.",
+      "fields": {
+        "shop_id": {
+          "name": "Shop",
+          "description": "An open or finished shop's id (from get_history)."
+        },
+        "amount": {
+          "name": "Amount",
+          "description": "Dollars paid."
+        },
+        "transaction_id": {
+          "name": "Transaction",
+          "description": "The bank transaction's id, if known."
+        },
+        "merchant": {
+          "name": "Merchant",
+          "description": "Who was paid."
+        }
+      }
+    },
+    "unlink_payment": {
+      "name": "Unlink payment",
+      "description": "Take a wrongly linked payment off a shop.",
+      "fields": {
+        "shop_id": {
+          "name": "Shop",
+          "description": "The shop's id."
+        },
+        "transaction_id": {
+          "name": "Transaction",
+          "description": "The linked payment's id."
+        }
+      }
+    },
     "add_cash_out": {
       "name": "Add cash out",
       "description": "Ask for cash out at the checkout. One per shop; asking again changes the amount.",

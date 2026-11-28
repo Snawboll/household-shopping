@@ -141,6 +141,36 @@ update_item:
       example: 200
     shop_id:
       selector: *id004
+link_payment:
+  target: *id001
+  fields:
+    shop_id:
+      selector: *id004
+      required: true
+    amount:
+      selector:
+        number:
+          min: 0.01
+          max: 100000
+          step: 0.01
+          mode: box
+          unit_of_measurement: $
+      required: true
+      example: 212.40
+    transaction_id:
+      selector: *id005
+    merchant:
+      selector: *id005
+      example: Coles Online
+unlink_payment:
+  target: *id001
+  fields:
+    shop_id:
+      selector: *id004
+      required: true
+    transaction_id:
+      selector: *id005
+      required: true
 add_cash_out:
   target: *id001
   fields:
