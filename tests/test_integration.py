@@ -302,6 +302,60 @@ async def test_quick_shop_assign_and_notify(hass, entry):  # BR-QUICK-*, BR-ASSI
     assert hass.states.get(SENSOR).attributes["quick_shops"] == []
 
 
+
+async def test_timed_reminder(hass, entry, freezer):  # BR-REMIND-01/02/03
+    from datetime import timedelta
+
+    from homeassistant.util import dt as dt_util
+    from pytest_homeassistant_custom_component.common import async_fire_time_changed
+
+    calls = await _phones(hass)
+    reminded = async_capture_events(hass, f"{DOMAIN}_shop_reminded")
+    await call(hass, "new_shop", items=["Milk", "Bread"])
+    await call(hass, "assign_shop", assignee="person.elijah")
+
+    async def tick(delta):
+        freezer.tick(delta)
+        async_fire_time_changed(hass, dt_util.utcnow())
+        await hass.async_block_till_done()
+
+    at = dt_util.utcnow() + timedelta(hours=1)
+    r = await call(hass, "remind_shop", response=True, at=at.isoformat(), open_path="/household-shopping/shop")
+    assert snapshot(r)["remind_at"] == at.isoformat()
+    # It goes to whoever is assigned when it's due, with the list as it is then.
+    await call(hass, "assign_shop", assignee="person.kelsie")
+    await call(hass, "add_item", name="Eggs")
+    before = len(calls["kel"])
+    await tick(timedelta(minutes=59))
+    assert len(calls["kel"]) == before and not reminded
+    await tick(timedelta(minutes=2))
+    note = calls["kel"][-1].data
+    assert len(calls["kel"]) == before + 1 and note["title"].startswith("🛒 Reminder")
+    assert note["message"] == "Milk, Bread, Eggs" and note["data"]["clickAction"] == "/household-shopping/shop"
+    assert reminded[-1].data["notified"] is True
+    data = snapshot(await call(hass, "get_catalogue", response=True))
+    assert data["shop"]["remind_at"] is None  # fires once
+
+    # Cancelled: nothing is sent.
+    await call(hass, "remind_shop", at=(dt_util.utcnow() + timedelta(minutes=30)).isoformat())
+    await call(hass, "remind_shop", cancel=True)
+    sent = len(calls["kel"])
+    await tick(timedelta(hours=1))
+    assert len(calls["kel"]) == sent
+
+    # Survives a restart (reload), and an empty list isn't sent.
+    await call(hass, "remind_shop", at=(dt_util.utcnow() + timedelta(minutes=30)).isoformat())
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    for item in ("Milk", "Bread", "Eggs"):
+        await call(hass, "set_item_state", item=item, state="got")
+    await tick(timedelta(minutes=31))
+    assert len(calls["kel"]) == sent
+    assert reminded[-1].data["notified"] is False and reminded[-1].data["skipped"] == "empty"
+
+    with pytest.raises(ServiceValidationError, match="future"):
+        await call(hass, "remind_shop", at=(dt_util.utcnow() - timedelta(minutes=5)).isoformat())
+
 async def test_snapshot_has_shops_and_people(hass, entry, hass_ws_client):  # BR-QUICK-04
     await _phones(hass)
     await call(hass, "new_shop")

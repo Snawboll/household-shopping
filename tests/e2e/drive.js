@@ -184,6 +184,17 @@ const [base, token, out, cardJs] = process.argv.slice(2);
   await click('[data-action=select-shop]:has-text("Kelsie")');
   await expect(/Kelsie is doing this shop/, "back on quick shop");
   await shot("13-two-shops");
+  // Timed reminder for whoever is assigned (BR-REMIND-01).
+  await click("[data-action=remind]");
+  await expect(/Remind Kelsie/, "remind sheet");
+  await shot("14-remind-sheet");
+  await click('#dlg [data-action=remind-at]');
+  await expect(/Reminder set for/, "reminder set");
+  await expect(/⏰/, "reminder on the chip");
+  await click("[data-action=remind]");
+  await expect(/Set for/, "remind sheet shows the time");
+  await click("#dlg [data-action=remind-cancel]");
+  await expect(/Reminder cancelled/, "reminder cancelled");
   await row("Birthday card").locator("[data-state=got]").click();
   await row("Milk").locator("[data-state=missing]").click();
   await page.waitForTimeout(300);

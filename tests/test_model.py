@@ -440,6 +440,46 @@ def test_normalise_adds_quick_shops():  # NFR-02
     assert data["quick_shops"] == [] and data["shop"]["kind"] == m.MAIN and data["shop"]["assignee"] is None
 
 
+
+def test_reminder_set_fire_once_and_cancel(model):  # BR-REMIND-01/02/03
+    shop = model.new_shop()
+    soon = model._now() + timedelta(hours=1)
+    with pytest.raises(m.ShoppingError, match="Assign someone"):
+        model.set_reminder(None, soon)
+    model.assign_shop(None, "person.kelsie")
+    with pytest.raises(m.ShoppingError, match="future"):
+        model.set_reminder(None, model._now() - timedelta(minutes=1))
+    with pytest.raises(m.ShoppingError, match="two weeks"):
+        model.set_reminder(None, model._now() + timedelta(days=15))
+
+    model.set_reminder(None, soon, "/household-shopping/shop")
+    quick = model.new_quick_shop(assignee="person.elijah")
+    later = soon + timedelta(hours=2)
+    model.set_reminder(quick["id"], later)
+    assert model.next_reminder() == soon and shop["remind_path"] == "/household-shopping/shop"
+    assert model.take_due_reminders() == []  # not due yet
+
+    model._now = lambda: soon + timedelta(minutes=1)
+    due = model.take_due_reminders()
+    assert [d["id"] for d in due] == [shop["id"]] and due[0]["remind_path"] == "/household-shopping/shop"
+    assert shop["remind_at"] is None and model.take_due_reminders() == []  # fires once
+    assert model.next_reminder() == later
+
+    model.set_reminder(quick["id"], None)  # cancel
+    assert model.next_reminder() is None
+    model.set_reminder(None, soon + timedelta(hours=1))
+    model.assign_shop(None, None)  # nobody left to remind
+    assert shop["remind_at"] is None
+
+
+def test_normalise_adds_remind_at():  # NFR-02
+    old = m.default_data()
+    old["shop"] = {"id": "s", "store": None, "state": "planning", "created": "x", "started": None, "items": []}
+    old["quick_shops"] = [{"id": "q", "store": None, "state": "shopping", "created": "x", "started": "x", "items": []}]
+    data = m.normalise(old)
+    assert data["shop"]["remind_at"] is None and data["quick_shops"][0]["remind_at"] is None
+
+
 # ---------------------------------------------------------------- cash out
 
 

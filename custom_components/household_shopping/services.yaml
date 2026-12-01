@@ -52,6 +52,12 @@ remind_shop:
   fields:
     shop_id:
       selector: *id004
+    at:
+      selector:
+        datetime:
+    cancel:
+      selector:
+        boolean:
     open_path:
       selector: *id003
       example: /household-shopping/shop

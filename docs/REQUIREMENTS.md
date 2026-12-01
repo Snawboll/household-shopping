@@ -1,6 +1,6 @@
 # Household Shopping: Requirements & Business Rules
 
-**Status:** v1.4, agreed (v1.1 images and receipt import; v1.2 quantities; v1.3 discard mid-shop, tap-to-menu, history tab; v1.4 quick shops and assignment; v1.5 cash out; v1.6 payments from Up Finance). Changes from here on are made by editing this file, with a note in the commit.
+**Status:** v1.4, agreed (v1.1 images and receipt import; v1.2 quantities; v1.3 discard mid-shop, tap-to-menu, history tab; v1.4 quick shops and assignment; v1.5 cash out; v1.6 payments from Up Finance; v1.7 timed reminders). Changes from here on are made by editing this file, with a note in the commit.
 
 `MUST`, `SHOULD` and `MAY` are used as in RFC 2119. Rule IDs are referred to in tests and commits.
 
@@ -130,6 +130,9 @@ The integration itself doesn't read receipts. Reading a receipt is done by an AI
 | BR-ASSIGN-01 | Any open shop (main or quick) can be **assigned** to one person (an HA `person`), or to nobody. |
 | BR-ASSIGN-02 | When a shop is assigned or reassigned, the assignee gets a **push notification** on their phone(s) listing what's needed, which opens the shopping dashboard when tapped. Nobody is notified about a shop they assigned to themselves. Fires `household_shopping_shop_assigned`. |
 | BR-ASSIGN-03 | A **remind** action re-sends the current list to the assignee. |
+| BR-REMIND-01 | *(v1.7, owner request.)* The remind action can instead be **scheduled** for a time up to two weeks ahead (presets: in an hour, 5 pm, tomorrow 9 am, or a picked time). Only an assigned shop can have one, and each shop has at most one; setting a new time replaces it, and it can be cancelled. The card shows the time on the shop's status chip. |
+| BR-REMIND-02 | When it's due, the reminder goes to **whoever is assigned the shop at that time**, listing what's still needed **at that time**. If nothing is needed it isn't sent. It fires once, survives a restart (one that came due while Home Assistant was down is sent on start-up), and fires `household_shopping_shop_reminded`. |
+| BR-REMIND-03 | A reminder ends with its shop (finished or discarded), and is cleared when the shop is unassigned. |
 | BR-ASSIGN-04 | A person's phones are worked out from their linked device trackers that come from the Companion app. Watches are skipped, because they mirror the phone. No setup is needed. |
 
 ## 5. Shop items
@@ -217,14 +220,14 @@ HA's to-do entities have only two states (`needs_action` and `completed`), and t
 | `sensor.<name>_shop` | `none` / `planning` / `shopping`, with attributes for store, counts and the last summary. |
 
 ### 7.4 Services
-Shops: `new_shop(store?, items?)` (items are names or `{name, qty, note, aisle}`), `new_quick_shop(store?, assignee?, items?)`, `assign_shop(shop_id, assignee)`, `remind_shop(shop_id)`, `start_shopping(store?)`, `finish_shop()` (returns the summary), `cancel_shop()`, `repeat_shop(shop_id)`, `add_item(name, aisle?, note?, qty?, remember?)`, `add_cash_out(amount?, note?)`, `update_item(item, name?, note?, aisle?, qty?, amount?)`, `set_item_state(item, state)`, `get_history(limit)`. Shop actions take an optional `shop_id`; without it they act on the main shop.
+Shops: `new_shop(store?, items?)` (items are names or `{name, qty, note, aisle}`), `new_quick_shop(store?, assignee?, items?)`, `assign_shop(shop_id, assignee)`, `remind_shop(shop_id, at? | cancel?)`, `start_shopping(store?)`, `finish_shop()` (returns the summary), `cancel_shop()`, `repeat_shop(shop_id)`, `add_item(name, aisle?, note?, qty?, remember?)`, `add_cash_out(amount?, note?)`, `update_item(item, name?, note?, aisle?, qty?, amount?)`, `set_item_state(item, state)`, `get_history(limit)`. Shop actions take an optional `shop_id`; without it they act on the main shop.
 
 Catalogue: `add_stock_item(name, location?, aisle?, note?, icon?)`, `add_occasional_item(name, aisle?, note?)`, `update_catalogue_item(name, new_name?, location?, aisle?, note?)`, `promote_to_stock(name, location?)`, `demote_to_occasional(name)`, `remove_catalogue_item(name)`, `import_catalogue(items, kind)` for bulk loading, `set_item_image(name, image_url? | image_data?, source?, attribution?)`, `clear_item_image(name)`, and `get_catalogue()` (returns data, including whether each item has a photo).
 
 With these services an AI assistant connected to HA (for example Claude through the HA MCP server) can build the stock list and create shops. Invalid calls, such as finishing with no shop open or naming an unknown item, raise a `ServiceValidationError` with a clear message.
 
 ### 7.5 Events
-`household_shopping_shop_finished`, `household_shopping_item_missing`, `household_shopping_shop_assigned`, `household_shopping_payment_linked`. Listens for `up_finance_transaction` (§6a).
+`household_shopping_shop_finished`, `household_shopping_item_missing`, `household_shopping_shop_assigned`, `household_shopping_shop_reminded`, `household_shopping_payment_linked`. Listens for `up_finance_transaction` (§6a).
 
 ---
 

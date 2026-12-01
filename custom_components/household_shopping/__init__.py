@@ -49,6 +49,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ShoppingConfigEntry) -> 
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ShoppingConfigEntry) -> bool:
+    entry.runtime_data.async_shutdown()
     await entry.runtime_data.async_save()
     return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
 

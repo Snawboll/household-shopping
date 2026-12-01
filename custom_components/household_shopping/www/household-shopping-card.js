@@ -11,7 +11,7 @@
  */
 
 const DOMAIN = "household_shopping";
-const VERSION = "0.8.0";
+const VERSION = "0.9.0";
 /** "$212.40" (BR-PAY-03). */
 const money = (v) => `$${Number(v).toLocaleString("en-AU", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const LONG_PRESS_MS = 450;
@@ -24,6 +24,14 @@ const SHOP_SCOPED = new Set(["add_cash_out",
 const esc = (v) =>
   String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 
+// BR-REMIND: a reminder time, e.g. "Fri 5:00 pm".
+const fmtWhen = (iso) =>
+  iso ? new Date(iso).toLocaleString("en-AU", { weekday: "short", hour: "numeric", minute: "2-digit" }) : "";
+// <input type="datetime-local"> wants local "YYYY-MM-DDTHH:MM".
+const localInput = (d) => {
+  const p = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
+};
 const fmtDate = (iso) =>
   iso ? new Date(iso).toLocaleDateString("en-AU", { weekday: "short", day: "numeric", month: "short" }) : "";
 
@@ -374,7 +382,8 @@ class HouseholdShoppingCard extends HTMLElement {
     const state = cur?.state || "none";
     const chip = cur?.kind === "quick" ? "⚡ Quick shop" : { none: "No shop", planning: "Planning", shopping: "Shopping" }[state];
     const store = cur?.store ? ` · ${esc(cur.store)}` : "";
-    $("top").innerHTML = `<div class="title">${esc(d.name)}</div><span class="chip ${state}">${chip}${store}</span>`;
+    const remind = cur?.remind_at ? ` · ⏰ ${esc(fmtWhen(cur.remind_at))}` : "";
+    $("top").innerHTML = `<div class="title">${esc(d.name)}</div><span class="chip ${state}">${chip}${store}${remind}</span>`;
     $("tabs").innerHTML = `
       <button class="tab ${this._tab === "shop" ? "on" : ""}" data-action="tab" data-tab="shop">🛒 ${d.shops.length ? "Shop" : "Shops"}${d.shops.length > 1 ? `<span class="cnt">${d.shops.length}</span>` : ""}</button>
       <button class="tab ${this._tab === "catalogue" ? "on" : ""}" data-action="tab" data-tab="catalogue">📋 Catalogue</button>
@@ -618,6 +627,8 @@ class HouseholdShoppingCard extends HTMLElement {
     if (mode === "planning")
       return `<button class="btn" data-action="cancel-shop">Cancel</button>
               <button class="btn" data-action="store">🏪 Store</button>
+              <button class="btn" data-action="assign" title="Who's doing it" aria-label="Who's doing it">👤</button>
+              ${this._cur?.assignee ? `<button class="btn" data-action="remind" title="Remind them" aria-label="Remind them">🔔</button>` : ""}
               <button class="btn primary" style="flex:1" data-action="start">Start shopping →</button>`;
     if (mode === "shopping")
       return `<button class="btn" data-action="cancel-shop" title="Discard this shop" aria-label="Discard this shop">✕</button>
@@ -706,9 +717,30 @@ class HouseholdShoppingCard extends HTMLElement {
         if (r) this._toast(person ? (r.notified ? `Sent to ${this._person(person)?.name}'s phone` : `Assigned to ${this._person(person)?.name}`) : "Unassigned");
         return;
       }
-      case "remind": {
+      case "remind":
+        return this._remindSheet();
+      case "remind-now": {
+        this._closeSheet();
         const r = await this._callResp("remind_shop", { open_path: location.pathname });
         if (r) this._toast(`Reminder sent to ${this._person(this._cur.assignee)?.name || "them"}`);
+        return;
+      }
+      case "remind-at":
+      case "remind-custom": {
+        // BR-REMIND-01: a preset, or the time picked in the sheet.
+        const picked = this.shadowRoot.getElementById("f-remind")?.value;
+        const at = action === "remind-at" ? el.dataset.at : picked && new Date(picked).toISOString();
+        if (!at) return this._toast("Pick a time first");
+        const r = await this._callResp("remind_shop", { at, open_path: location.pathname });
+        if (r) {
+          this._closeSheet();
+          this._toast(`Reminder set for ${fmtWhen(r.remind_at)}`);
+        }
+        return;
+      }
+      case "remind-cancel": {
+        this._closeSheet();
+        if (await this._call("remind_shop", { cancel: true })) this._toast("Reminder cancelled");
         return;
       }
       case "toggle":
@@ -1016,6 +1048,38 @@ class HouseholdShoppingCard extends HTMLElement {
       <div class="sub">${esc(this._shopLabel(cur))} · they'll get a notification with the list.</div>
       ${this._peopleMenu("assign-pick", cur.assignee)}
       <div class="row2"><button class="btn" data-action="close">Cancel</button></div>`);
+  }
+
+  _remindSheet() {
+    // BR-REMIND-01: now, or later. A later reminder goes to whoever is assigned
+    // when it's due, with the list as it is then (and none if it's empty).
+    const cur = this._cur;
+    const name = this._person(cur.assignee)?.name || "them";
+    const now = new Date();
+    const at = (d) => d.toISOString();
+    const hour = new Date(now.getTime() + 60 * 60 * 1000);
+    const five = new Date(now);
+    five.setHours(17, 0, 0, 0);
+    const fiveToday = five - now > 30 * 60 * 1000;
+    if (!fiveToday) five.setDate(five.getDate() + 1);
+    const nine = new Date(now);
+    nine.setDate(nine.getDate() + 1);
+    nine.setHours(9, 0, 0, 0);
+    hour.setMinutes(Math.ceil(hour.getMinutes() / 5) * 5, 0, 0);
+    const opt = (iso, label) => `<button data-action="remind-at" data-at="${esc(iso)}"><span style="width:28px;text-align:center">⏰</span>${esc(label)}</button>`;
+    this._openSheet(`<h2>🔔 Remind ${esc(name)}</h2>
+      <div class="sub">${esc(this._shopLabel(cur))} · they'll get the list as it is when the reminder goes off.</div>
+      ${cur.remind_at ? `<div class="meta">⏰ Set for ${esc(fmtWhen(cur.remind_at))}</div>` : ""}
+      <div class="menu">
+        <button data-action="remind-now"><span style="width:28px;text-align:center">🔔</span>Now</button>
+        ${opt(at(hour), "In an hour")}
+        ${opt(at(five), fiveToday ? "This evening, 5 pm" : "Tomorrow, 5 pm")}
+        ${opt(at(nine), "Tomorrow morning, 9 am")}
+      </div>
+      <label>Or pick a time</label>
+      <input id="f-remind" type="datetime-local" value="${localInput(hour)}" min="${localInput(now)}" data-enter="remind-custom">
+      <div class="row2">${cur.remind_at ? `<button class="btn" data-action="remind-cancel">Cancel reminder</button>` : `<button class="btn" data-action="close">Close</button>`}
+      <button class="btn primary" data-action="remind-custom">Set reminder</button></div>`);
   }
 
   _noteSheet(item) {

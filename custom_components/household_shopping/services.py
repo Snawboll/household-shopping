@@ -10,6 +10,7 @@ import voluptuous as vol
 from homeassistant.core import HomeAssistant, ServiceResponse, SupportsResponse, callback
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.service import async_register_platform_entity_service
+from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN
 from .images import async_set_image_from_data, async_set_image_from_url, remove_image
@@ -120,7 +121,18 @@ async def _assign_shop(manager: ShoppingManager, d: dict[str, Any]) -> dict[str,
 
 
 async def _remind_shop(manager: ShoppingManager, d: dict[str, Any]) -> dict[str, Any]:
-    """BR-ASSIGN-03: nudge the assignee again with the current list."""
+    """BR-ASSIGN-03: nudge the assignee again with the current list.
+
+    BR-REMIND-01: with `at`, the reminder is sent then instead, to whoever is
+    assigned at that time; `cancel` clears a pending one."""
+    if d.get("cancel"):
+        manager.run(lambda m: m.set_reminder(d.get("shop_id"), None))
+        return {"remind_at": None}
+    if at := d.get("at"):
+        if at.tzinfo is None:
+            at = at.replace(tzinfo=dt_util.get_default_time_zone())
+        shop = manager.run(lambda m: m.set_reminder(d.get("shop_id"), dt_util.as_utc(at), d.get("open_path")))
+        return {"remind_at": shop["remind_at"]}
     shop = manager.run(lambda m: m._require_shop(d.get("shop_id")))
     if not shop.get("assignee"):
         raise ShoppingError("Nobody is assigned to this shop yet")
@@ -190,7 +202,12 @@ SERVICES: dict[str, tuple[dict, Handler | Callable[..., Awaitable[Any]], Support
         SupportsResponse.OPTIONAL,
     ),
     "remind_shop": (
-        {**SHOP_ID, vol.Optional("open_path"): cv.string},
+        {
+            **SHOP_ID,
+            vol.Optional("open_path"): cv.string,
+            vol.Exclusive("at", "when"): cv.datetime,
+            vol.Exclusive("cancel", "when"): cv.boolean,
+        },
         _remind_shop,
         SupportsResponse.OPTIONAL,
     ),

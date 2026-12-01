@@ -69,8 +69,16 @@
     },
     "remind_shop": {
       "name": "Remind assignee",
-      "description": "Send the shop's current list to the person it's assigned to.",
+      "description": "Send the shop's current list to the person it's assigned to, now or at a set time.",
       "fields": {
+        "at": {
+          "name": "At",
+          "description": "Send the reminder at this time instead of now (up to two weeks ahead). It goes to whoever is assigned the shop then, with the list as it is then."
+        },
+        "cancel": {
+          "name": "Cancel",
+          "description": "Cancel the shop's pending reminder."
+        },
         "shop_id": {
           "name": "Shop",
           "description": "Which open shop (its id). Leave out for the main shop."
