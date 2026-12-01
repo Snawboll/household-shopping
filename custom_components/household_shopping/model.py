@@ -38,6 +38,7 @@ OTHER_ID = "other"
 MAX_HISTORY = 100
 MAX_QTY = 99
 MAX_QUICK_SHOPS = 5
+REMIND_AHEAD = timedelta(days=14)  # BR-REMIND-01: how far ahead a reminder can be set
 
 MAIN = "main"
 QUICK = "quick"
@@ -63,6 +64,7 @@ PAY_SEARCH = 20                     # how many recent shops a payment can link t
 IMAGE_SOURCES = ("own", "openfoodfacts", "other")
 
 EVENT_SHOP_FINISHED = "shop_finished"
+EVENT_SHOP_REMINDED = "shop_reminded"
 EVENT_ITEM_MISSING = "item_missing"
 
 # §3.1 defaults. Aisle order loosely follows a typical Australian supermarket walk.
@@ -152,6 +154,9 @@ def normalise(data: dict[str, Any]) -> dict[str, Any]:
     if data.get("shop"):
         data["shop"].setdefault("kind", MAIN)
         data["shop"].setdefault("assignee", None)
+    for shop in [data.get("shop") or {}, *data["quick_shops"]]:
+        if shop:
+            shop.setdefault("remind_at", None)
     for entry in data.get("catalogue", []):
         entry.setdefault("qty", 1)
     for item in (data.get("shop") or {}).get("items", []):
@@ -496,6 +501,7 @@ class ShoppingModel:
             "created": self._ts(),
             "started": None,
             "assignee": None,
+            "remind_at": None,
             "items": [],
         }
         return self.shop
@@ -516,6 +522,7 @@ class ShoppingModel:
             "created": now,
             "started": now,
             "assignee": assignee or None,
+            "remind_at": None,
             "items": [],
         }
         self.quick_shops.append(shop)
@@ -525,7 +532,48 @@ class ShoppingModel:
         """BR-ASSIGN-01: who's doing this shop (a person entity id), or nobody."""
         shop = self._require_shop(shop_id)
         shop["assignee"] = assignee or None
+        if not shop["assignee"]:
+            shop["remind_at"] = None  # BR-REMIND-03: nobody left to remind
         return shop
+
+    def set_reminder(
+        self, shop_id: str | None, at: datetime | None, open_path: str | None = None
+    ) -> dict[str, Any]:
+        """BR-REMIND-01: remind whoever is assigned the shop at a set time; None cancels it."""
+        shop = self._require_shop(shop_id)
+        if at is None:
+            shop["remind_at"] = None
+            shop.pop("remind_path", None)
+            return shop
+        if not shop.get("assignee"):
+            raise ShoppingError("Assign someone to this shop first, so the reminder knows who to tell")
+        now = self._now()
+        if at <= now:
+            raise ShoppingError("Pick a time in the future")
+        if at > now + REMIND_AHEAD:
+            raise ShoppingError("Reminders can be set up to two weeks ahead")
+        shop["remind_at"] = at.isoformat()
+        shop["remind_path"] = open_path if open_path and open_path.startswith("/") else None
+        return shop
+
+    def next_reminder(self) -> datetime | None:
+        """When the next reminder is due, across every open shop."""
+        times = [t for s in self.open_shops if (t := parse_ts(s.get("remind_at")))]
+        return min(times) if times else None
+
+    def take_due_reminders(self) -> list[dict[str, Any]]:
+        """BR-REMIND-02: shops whose reminder is due, each cleared so it fires once.
+
+        Returns copies, taken as the reminder fires, so the list sent is current."""
+        now = self._now()
+        due = []
+        for shop in self.open_shops:
+            at = parse_ts(shop.get("remind_at"))
+            if at and at <= now:
+                due.append(deepcopy(shop))
+                shop["remind_at"] = None
+                shop.pop("remind_path", None)
+        return due
 
     def start_shopping(self, store: str | None = None, shop_id: str | None = None) -> dict[str, Any]:
         """BR-SHOP-03: planning -> shopping, by hand."""
