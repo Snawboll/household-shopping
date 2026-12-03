@@ -245,3 +245,9 @@ With these services an AI assistant connected to HA (for example Claude through 
 
 ## 9. Later / maybe
 Quantities, aisle ordering, "added by", suggestions from history, a "shop started, anything else?" blueprint, and several households or shops at once.
+
+**Owner backlog (not yet agreed as requirements):**
+- **Collapse aisle sections while shopping**, like the stock check's groups when planning, so a long shop can be tucked away aisle by aisle. *(Dec 2026.)*
+- **Edit a finished shop in History**: fix items, quantities or the store after the shop is closed. *(Nov 2026.)*
+- **Change a linked payment**: on the shop's 💳 line, pick the right payment from recent unlinked grocery payments, or unlink it. *(Nov 2026.)*
+- Open question: do quick shops cover "more than one shop open", or are two full shops needed at once? *(Nov 2026.)*
