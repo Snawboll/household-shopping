@@ -66,6 +66,9 @@ async def test_card_end_to_end(socket_enabled, hass, entry, aiohttp_client, hass
         },
         blocking=True,
     )
+    await hass.services.async_call(
+        DOMAIN, "update_catalogue_item", {"entity_id": "todo.shopping", "name": "Carrots", "qty": 2}, blocking=True
+    )
     # A finished shop so the "last shop" panel has something to show.
     for svc, data in (
         ("new_shop", {"items": ["Rice", "Mangoes"]}),

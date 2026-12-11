@@ -163,6 +163,7 @@ The integration itself doesn't read receipts. Reading a receipt is done by an AI
 | BR-QTY-05 | In HA's standard to-do list, a quantity over 1 shows at the start of the description ("×5 · Cavendish"). Editing the description there keeps the quantity. |
 | BR-QTY-06 | In the card, a ticked stock item shows a −/＋ stepper; while shopping, a quantity over 1 shows as a "×5" badge before the name; the long-press menu has a stepper. |
 | BR-QTY-07 | *(Later)* Partly got, e.g. 3 of 5 bananas. For now an item is got or missing as a whole; note the shortfall in the note. |
+| BR-QTY-08 | In the stock check, an unticked item shows its usual quantity ("usually ×3") where the stepper would be, so the list can be made against it. Long-pressing a stock-check row opens that catalogue item's edit sheet and does not tick it. |
 
 ## 5b. Cash out
 
