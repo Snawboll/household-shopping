@@ -54,6 +54,22 @@ const [base, token, out, cardJs] = process.argv.slice(2);
 
   await click("[data-action=new-shop]");
   await expect(/On this shop \(0\)/, "planning");
+  // The stock check shows each item's usual amount (BR-QTY-08).
+  const carrots = await card.locator(`[data-action=toggle]:has-text("Carrots") .usual`).textContent();
+  if (carrots.trim() !== "usually ×2") throw new Error(`usual amount was ${carrots}`);
+  // Long press on a stock-check row edits the catalogue item, without ticking it (BR-STOCK-10).
+  const yog = await card.locator(`[data-action=toggle]:has-text("Greek yoghurt") .txt`).boundingBox();
+  await page.mouse.move(yog.x + 10, yog.y + 10);
+  await page.mouse.down();
+  await page.waitForTimeout(700);
+  await page.mouse.up();
+  await expect(/Usual quantity/, "edit sheet from a long press");
+  await shot("2a-hold-to-edit");
+  await card.locator("#f-qty").fill("2");
+  await click("#dlg [data-action=save-item]");
+  await expect(/On this shop \(0\)/, "long press didn't tick it");
+  const yogUsual = await card.locator(`[data-action=toggle]:has-text("Greek yoghurt") .usual`).textContent();
+  if (yogUsual.trim() !== "usually ×2") throw new Error(`edited usual amount was ${yogUsual}`);
   for (const name of ["Full cream milk", "Wholemeal bread", "Broccoli", "Bananas", "Tasty cheese", "Dishwasher tablets"]) {
     await card.locator(`[data-action=toggle]:has-text("${name}")`).click();
     await page.waitForTimeout(150);

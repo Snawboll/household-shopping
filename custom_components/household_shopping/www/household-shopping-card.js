@@ -11,7 +11,7 @@
  */
 
 const DOMAIN = "household_shopping";
-const VERSION = "0.9.0";
+const VERSION = "0.9.1";
 /** "$212.40" (BR-PAY-03). */
 const money = (v) => `$${Number(v).toLocaleString("en-AU", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const LONG_PRESS_MS = 450;
@@ -83,6 +83,7 @@ const STYLE = `
   .pic img { width: 100%; height: 100%; object-fit: cover; }
   .txt { flex: 1; min-width: 0; }
   .name { font-size: 1.05em; overflow-wrap: anywhere; }
+  .usual { font-size: .78em; color: var(--secondary-text-color); white-space: nowrap; padding: 2px 8px; border-radius: 999px; background: var(--secondary-background-color); }
   .note { font-size: .82em; color: var(--secondary-text-color); overflow-wrap: anywhere; }
   .row.got .name { text-decoration: line-through; opacity: .55; }
   .row.got .pic { opacity: .5; }
@@ -482,11 +483,11 @@ class HouseholdShoppingCard extends HTMLElement {
     // BR-QTY-06: once ticked, the row shows a stepper for this shop's amount.
     const linked = (c) => d.shop.items.find((i) => i.catalogue_id === c.id && i.state === "needed") || d.shop.items.find((i) => i.catalogue_id === c.id);
     const tick = (c) => `
-      <div class="row click" data-action="toggle" data-id="${esc(c.id)}" data-on="${onList.has(c.id) ? 1 : 0}">
+      <div class="row click" data-action="toggle" data-id="${esc(c.id)}" data-on="${onList.has(c.id) ? 1 : 0}" data-hold="${esc(c.id)}">
         <span class="tick ${onList.has(c.id) ? "on" : ""}">${onList.has(c.id) ? "✓" : ""}</span>
         ${this._pic(c)}
         <div class="txt"><div class="name">${esc(c.name)}</div>${c.note ? `<div class="note">${esc(c.note)}</div>` : ""}</div>
-        ${onList.has(c.id) ? this._stepper(linked(c)) : ""}
+        ${onList.has(c.id) ? this._stepper(linked(c)) : `<span class="usual" title="Usual amount">usually ×${esc(c.qty || 1)}</span>`}
       </div>`;
     const group = (key, title, items) => {
       const picked = items.filter((c) => onList.has(c.id)).length;
@@ -908,8 +909,12 @@ class HouseholdShoppingCard extends HTMLElement {
       clearTimeout(timer);
       timer = null;
     };
+    // A long press on a shop item opens its menu; on a stock-check row (data-hold),
+    // the catalogue item's edit sheet.
+    const open = (row) =>
+      row.dataset.hold ? this._editSheet(this._cat(row.dataset.hold)) : this._itemMenu(this._shopItem(row.dataset.press));
     root.addEventListener("pointerdown", (e) => {
-      const row = e.target.closest("[data-press]");
+      const row = e.target.closest("[data-press], [data-hold]");
       if (!row || e.target.closest("button")) return;
       start = { x: e.clientX, y: e.clientY };
       timer = setTimeout(() => {
@@ -919,7 +924,7 @@ class HouseholdShoppingCard extends HTMLElement {
         this._suppressRow = row;
         setTimeout(() => (this._suppressRow = null), 1000);
         navigator.vibrate?.(15);
-        this._itemMenu(this._shopItem(row.dataset.press));
+        open(row);
       }, LONG_PRESS_MS);
     });
     root.addEventListener("pointermove", (e) => {
@@ -928,11 +933,11 @@ class HouseholdShoppingCard extends HTMLElement {
     root.addEventListener("pointerup", cancel);
     root.addEventListener("pointercancel", cancel);
     root.addEventListener("contextmenu", (e) => {
-      const row = e.target.closest("[data-press]");
+      const row = e.target.closest("[data-press], [data-hold]");
       if (!row) return;
       e.preventDefault();
       cancel();
-      this._itemMenu(this._shopItem(row.dataset.press));
+      open(row);
     });
   }
 
