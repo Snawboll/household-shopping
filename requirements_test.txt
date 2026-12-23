@@ -1,1 +1,4 @@
-pytest-homeassistant-custom-component
+# Pinned so CI doesn't break when a new release lands: this pair is known to work.
+# habluetooth 10 dropped something the test plugin still patches; move both together.
+pytest-homeassistant-custom-component==0.13.375
+habluetooth<10
